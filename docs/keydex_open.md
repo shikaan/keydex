@@ -36,9 +36,10 @@ keydex open [file] [reference] [flags]
 ### Options
 
 ```
-  -h, --help         help for open
-  -k, --key string   path to the key file to unlock the database
-      --read-only    open keydex in read-only mode
+  -h, --help               help for open
+  -k, --key string         path to the key file to unlock the database
+      --read-only          open keydex in read-only mode
+      --timeout duration   idle timeout (0 to disable) (default 5m0s)
 ```
 
 ### SEE ALSO
