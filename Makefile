@@ -19,6 +19,11 @@ build-debug:
 test: info build
 	@go test ./...
 
+## test-race: Run tests with race checks
+.PHONY: test-race
+test-race: info build
+	@go test -race ./...
+
 ## coverage: Run coverage
 .PHONY: coverage
 coverage:

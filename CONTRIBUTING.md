@@ -99,6 +99,15 @@ interactive input).
 </details>
 
 <details>
+<summary>Idle timeout</summary>
+
+**Timeout message**
+1. `keydex open --timeout 5s <archive>`, wait without typing
+   - **Expected:** keydex closes; `Closed due to timeout (5s)` on stdout
+
+</details>
+
+<details>
 <summary>Smoke tests</summary>
 
 Quick walkthrough of the most important flows to sanity-check a

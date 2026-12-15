@@ -10,9 +10,8 @@ import (
 	"github.com/mattn/go-runewidth"
 )
 
-// Notifications will be cleared upon the first interaction
-// after NOTIFICATION_MIN_DURATION_IN_SECONDS seconds
-const NOTIFICATION_MIN_DURATION_IN_SECONDS = 5
+// Notifications are cleared after NOTIFICATION_DURATION
+const NOTIFICATION_DURATION = 5 * time.Second
 const EMPTY_NOTIFICATION = " "
 
 type Status struct {
@@ -35,10 +34,10 @@ type statusModel struct {
 
 func (s *Status) Notify(st string) {
 	s.notification.SetCenter(fmt.Sprintf("[ %s ]", st), tcell.StyleDefault)
-	go func() {
-		time.Sleep(NOTIFICATION_MIN_DURATION_IN_SECONDS * time.Second)
-		s.notification.SetCenter(EMPTY_NOTIFICATION, tcell.StyleDefault)
-	}()
+}
+
+func (s *Status) ClearNotification() {
+	s.notification.SetCenter(EMPTY_NOTIFICATION, tcell.StyleDefault)
 }
 
 func (s *Status) Confirm(message string, onAccept func(), onReject func()) {

@@ -1,12 +1,16 @@
 package tui
 
 import (
+	"fmt"
+	"time"
+
 	"github.com/gdamore/tcell/v2"
 	"github.com/gdamore/tcell/v2/views"
 	"github.com/shikaan/keydex/pkg/errors"
 	"github.com/shikaan/keydex/pkg/kdbx"
 	"github.com/shikaan/keydex/pkg/log"
 	"github.com/shikaan/keydex/tui/components"
+	"github.com/shikaan/keydex/tui/components/status"
 )
 
 type Application struct {
@@ -21,6 +25,10 @@ type Application struct {
 	previousTitle  string
 	isDirty        bool
 	isReadOnly     bool
+	hasTimedOut    bool
+
+	notifyTimer *time.Timer
+	notifiedAt  time.Time
 
 	views.Application
 }
@@ -64,6 +72,21 @@ func (a *Application) NavigateTo(newView func(tcell.Screen) views.Widget) {
 
 func (a *Application) Notify(msg string) {
 	a.layout.Status.Notify(msg)
+	a.notifiedAt = time.Now()
+
+	if a.notifyTimer != nil {
+		a.notifyTimer.Reset(status.NOTIFICATION_DURATION)
+		return
+	}
+
+	a.notifyTimer = time.AfterFunc(status.NOTIFICATION_DURATION, func() {
+		a.PostFunc(func() {
+			// A newer notification may have arrived while this was queued
+			if time.Since(a.notifiedAt) >= status.NOTIFICATION_DURATION {
+				a.layout.Status.ClearNotification()
+			}
+		})
+	})
 }
 
 func (a *Application) Confirm(msg string, onAccept func(), onReject func()) {
@@ -160,14 +183,22 @@ func (a *Application) SaveEntry() {
 	a.State.Entry = a.State.Database.MoveEntryToGroup(entry, a.State.Group).Copy()
 }
 
+func (a *Application) TimeOut() {
+	App.PostFunc(func() {
+		App.Application.Quit()
+		a.hasTimedOut = true
+	})
+}
+
 var App = &Application{}
 
 type State struct {
-	EntryField *kdbx.EntryField
-	Entry      *kdbx.Entry
-	Group      *kdbx.Group
-	Database   *kdbx.Database
-	Reference  string
+	EntryField  *kdbx.EntryField
+	Entry       *kdbx.Entry
+	Group       *kdbx.Group
+	Database    *kdbx.Database
+	Reference   string
+	IdleTimeout time.Duration
 }
 
 func (a *Application) SetScreen(screen tcell.Screen) {
@@ -196,5 +227,15 @@ func Run(state State, readOnly bool) error {
 		return errors.MakeError("Unable to start screen.", "tui")
 	}
 	Setup(screen, state, readOnly)
-	return App.Run()
+
+	if err = App.Run(); err != nil {
+		return err
+	}
+
+	// Needed because printing in the idleTimeout callback gets swallowed by
+	// tcell's event loop
+	if App.hasTimedOut {
+		fmt.Println("Closed due to timeout (" + state.IdleTimeout.String() + ")")
+	}
+	return nil
 }

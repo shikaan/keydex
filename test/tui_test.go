@@ -15,6 +15,7 @@ import (
 )
 
 const e2eTimeout = 3 * time.Second
+const e2eIdleTimeout = time.Hour
 const e2ePassword = "test-password"
 const ghUser = "ghuser"
 const ghPassword = "ghpass123"
@@ -84,19 +85,64 @@ func openTestDatabase(t *testing.T, filePath, password string) *kdbx.Database {
 	return db
 }
 
+type testScreen struct {
+	initOnce sync.Once
+	finiOnce sync.Once
+	done     chan struct{}
+	tcell.SimulationScreen
+}
+
+func newTestScreen(t *testing.T) *testScreen {
+	t.Helper()
+	s := &testScreen{done: make(chan struct{}), SimulationScreen: tcell.NewSimulationScreen("UTF-8")}
+	if err := s.Init(); err != nil {
+		t.Fatalf("failed to init simulation screen: %v", err)
+	}
+	s.SetSize(80, 24)
+	return s
+}
+
+func (s *testScreen) Init() (err error) {
+	s.initOnce.Do(func() { err = s.SimulationScreen.Init() })
+	return err
+}
+
+func (s *testScreen) Fini() {
+	s.finiOnce.Do(func() {
+		s.SimulationScreen.Fini()
+		close(s.done)
+	})
+}
+
+// runApp starts the current tui.App on screen and stops it when the test
+// ends, so its event loop cannot touch the global tui.App of the next test
+func runApp(t *testing.T, screen *testScreen) {
+	t.Helper()
+	app := tui.App
+	go app.Run()
+	t.Cleanup(func() {
+		app.PostFunc(app.Application.Quit)
+		select {
+		case <-screen.done:
+		case <-time.After(e2eTimeout):
+			t.Error("app did not stop")
+		}
+	})
+}
+
 func startApp(t *testing.T, state tui.State, readOnly bool) tcell.SimulationScreen {
 	t.Helper()
 
-	screen := tcell.NewSimulationScreen("UTF-8")
-	if err := screen.Init(); err != nil {
-		t.Fatalf("failed to init simulation screen: %v", err)
+	screen := newTestScreen(t)
+
+	if state.IdleTimeout == 0 {
+		state.IdleTimeout = e2eIdleTimeout
 	}
-	screen.SetSize(80, 24)
 
 	// Reset the global App
 	tui.App = &tui.Application{}
 	tui.Setup(screen, state, readOnly)
-	go tui.App.Run()
+	runApp(t, screen)
 
 	waitFor(t, screen, "Help", e2eTimeout)
 	return screen
@@ -105,11 +151,7 @@ func startApp(t *testing.T, state tui.State, readOnly bool) tcell.SimulationScre
 func startAppWithRef(t *testing.T, db *kdbx.Database, readOnly bool) tcell.SimulationScreen {
 	t.Helper()
 
-	screen := tcell.NewSimulationScreen("UTF-8")
-	if err := screen.Init(); err != nil {
-		t.Fatalf("failed to init simulation screen: %v", err)
-	}
-	screen.SetSize(80, 24)
+	screen := newTestScreen(t)
 
 	// Reset the global App
 	tui.App = &tui.Application{}
@@ -124,20 +166,32 @@ func startAppWithRef(t *testing.T, db *kdbx.Database, readOnly bool) tcell.Simul
 		}
 	}
 	state := tui.State{
-		Database:  db,
-		Group:     group,
-		Entry:     entry.Copy(),
-		Reference: ref,
+		Database:    db,
+		Group:       group,
+		Entry:       entry.Copy(),
+		Reference:   ref,
+		IdleTimeout: e2eIdleTimeout,
 	}
 
 	tui.Setup(screen, state, readOnly)
-	go tui.App.Run()
+	runApp(t, screen)
 
 	waitFor(t, screen, entry.GetTitle(), e2eTimeout)
 	return screen
 }
 
 func readScreen(screen tcell.SimulationScreen) string {
+	out := make(chan string, 1)
+	tui.App.PostFunc(func() { out <- screenText(screen) })
+	select {
+	case s := <-out:
+		return s
+	case <-time.After(e2eTimeout):
+		return "<event loop is not running>"
+	}
+}
+
+func screenText(screen tcell.SimulationScreen) string {
 	cells, width, height := screen.GetContents()
 	var b strings.Builder
 	for y := range height {
@@ -1467,32 +1521,14 @@ func TestViewEntryDismissSaveKeepsEditsAndFocus(t *testing.T) {
 	waitFor(t, screen, "[MODIFIED]", e2eTimeout)
 }
 
-type quitScreen struct {
-	once sync.Once
-	done chan struct{}
-	tcell.SimulationScreen
-}
-
-func (s *quitScreen) Fini() {
-	s.once.Do(func() {
-		s.SimulationScreen.Fini()
-		close(s.done)
-	})
-}
-
 func TestViewEntryModifyThenHelpThenQuit(t *testing.T) {
 	filePath, password := makeTestKdbxFile(t)
 	db := openTestDatabase(t, filePath, password)
 
-	screen := &quitScreen{done: make(chan struct{}), SimulationScreen: tcell.NewSimulationScreen("UTF-8")}
-	if err := screen.Init(); err != nil {
-		t.Fatalf("failed to init simulation screen: %v", err)
-	}
-	screen.SetSize(80, 24)
-
+	screen := newTestScreen(t)
 	tui.App = &tui.Application{}
-	tui.Setup(screen, tui.State{Database: db}, false)
-	go tui.App.Run()
+	tui.Setup(screen, tui.State{Database: db, IdleTimeout: e2eIdleTimeout}, false)
+	runApp(t, screen)
 	waitFor(t, screen, "Help", e2eTimeout)
 
 	// Tall enough for the whole help text to fit
@@ -1526,5 +1562,50 @@ func TestViewEntryModifyThenHelpThenQuit(t *testing.T) {
 	case <-screen.done:
 	case <-time.After(e2eTimeout):
 		t.Fatal("app did not quit after confirming")
+	}
+}
+
+func TestIdleTimeoutQuits(t *testing.T) {
+	filePath, password := makeTestKdbxFile(t)
+	db := openTestDatabase(t, filePath, password)
+
+	screen := newTestScreen(t)
+	tui.App = &tui.Application{}
+	tui.Setup(screen, tui.State{Database: db, IdleTimeout: 300 * time.Millisecond}, false)
+	runApp(t, screen)
+
+	select {
+	case <-screen.done:
+	case <-time.After(e2eTimeout):
+		t.Fatal("app did not quit after idle timeout")
+	}
+}
+
+func TestKeyPressResetsIdleTimeout(t *testing.T) {
+	filePath, password := makeTestKdbxFile(t)
+	db := openTestDatabase(t, filePath, password)
+
+	screen := newTestScreen(t)
+	tui.App = &tui.Application{}
+	tui.Setup(screen, tui.State{Database: db, IdleTimeout: 500 * time.Millisecond}, false)
+	runApp(t, screen)
+	waitFor(t, screen, "Help", e2eTimeout)
+
+	// Keep pressing keys for twice the timeout
+	for range 10 {
+		time.Sleep(100 * time.Millisecond)
+		screen.InjectKey(tcell.KeyF12, 0, 0)
+	}
+
+	select {
+	case <-screen.done:
+		t.Fatal("app quit despite key presses")
+	default:
+	}
+
+	select {
+	case <-screen.done:
+	case <-time.After(e2eTimeout):
+		t.Fatal("app did not quit after idle timeout")
 	}
 }

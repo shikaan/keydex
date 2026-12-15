@@ -452,6 +452,19 @@ func TestCommandOpen(t *testing.T) {
 				t.Errorf("expected 'unexpected EOF' in stderr, got:\n%s", stderr)
 			}
 		})
+
+		t.Run(alias+" fails with negative timeout", func(t *testing.T) {
+			_, stderr, exitCode := runKeydex(t, map[string]string{
+				"KEYDEX_PASSPHRASE": fixturePassword,
+			}, alias, "--timeout=-5m", fixtureDB, "/TestDB/Coding/GitHub")
+
+			if exitCode == 0 {
+				t.Fatal("expected non-zero exit code")
+			}
+			if !strings.Contains(stderr, "Timeout cannot be negative.") {
+				t.Errorf("expected 'Timeout cannot be negative.' in stderr, got:\n%s", stderr)
+			}
+		})
 	}
 }
 

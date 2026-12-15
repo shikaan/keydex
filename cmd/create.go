@@ -90,10 +90,11 @@ See "Examples" for more details.`,
 
 		if cli.Confirm("Creation successful. Do you want to open the database?") {
 			return tui.Run(tui.State{
-				Entry:     nil,
-				Group:     nil,
-				Database:  db,
-				Reference: "",
+				Entry:       nil,
+				Group:       nil,
+				Database:    db,
+				Reference:   "",
+				IdleTimeout: DEFAULT_TIMEOUT,
 			}, false)
 		}
 
