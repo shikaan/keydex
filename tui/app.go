@@ -226,14 +226,9 @@ func Run(state State, readOnly bool) error {
 	if err != nil {
 		return errors.MakeError("Unable to start screen.", "tui")
 	}
-	return RunWithScreen(screen, state, readOnly)
-}
-
-// Like Run, but on the given screen. Exported for test purposes
-func RunWithScreen(screen tcell.Screen, state State, readOnly bool) error {
 	Setup(screen, state, readOnly)
 
-	if err := App.Run(); err != nil {
+	if err = App.Run(); err != nil {
 		return err
 	}
 

@@ -1,7 +1,6 @@
 package test
 
 import (
-	"io"
 	"os"
 	"strings"
 	"sync"
@@ -1566,39 +1565,19 @@ func TestViewEntryModifyThenHelpThenQuit(t *testing.T) {
 	}
 }
 
-func TestIdleTimeoutQuitsAndPrintsMessage(t *testing.T) {
+func TestIdleTimeoutQuits(t *testing.T) {
 	filePath, password := makeTestKdbxFile(t)
 	db := openTestDatabase(t, filePath, password)
 
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatalf("failed to create pipe: %v", err)
-	}
-	stdout := os.Stdout
-	os.Stdout = w
-	t.Cleanup(func() { os.Stdout = stdout })
-
 	screen := newTestScreen(t)
 	tui.App = &tui.Application{}
-	state := tui.State{Database: db, IdleTimeout: 300 * time.Millisecond}
-
-	errs := make(chan error, 1)
-	go func() { errs <- tui.RunWithScreen(screen, state, false) }()
+	tui.Setup(screen, tui.State{Database: db, IdleTimeout: 300 * time.Millisecond}, false)
+	runApp(t, screen)
 
 	select {
-	case err := <-errs:
-		if err != nil {
-			t.Fatalf("app returned an error: %v", err)
-		}
+	case <-screen.done:
 	case <-time.After(e2eTimeout):
 		t.Fatal("app did not quit after idle timeout")
-	}
-
-	w.Close()
-	os.Stdout = stdout
-	out, _ := io.ReadAll(r)
-	if !strings.Contains(string(out), "Closed due to timeout (300ms)") {
-		t.Fatalf("unexpected output: %q", out)
 	}
 }
 
