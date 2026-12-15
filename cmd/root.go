@@ -54,7 +54,7 @@ func init() {
 
 	Copy.Flags().StringP("field", "f", DEFAULT_FIELD, "field whose value will be copied")
 	Open.Flags().Bool("read-only", false, "open "+info.NAME+" in read-only mode")
-	Open.Flags().Duration("timeout", DEFAULT_TIMEOUT, "idle timeout (0 to disable)")
+	Open.Flags().Duration("timeout", DEFAULT_TIMEOUT, "idle timeout, use 0 to disable")
 
 	Diff.Flags().String("key-a", "", "path to the key file for the first archive")
 	Diff.Flags().String("key-b", "", "path to the key file for the second archive")
