@@ -10,6 +10,7 @@ import (
 	"github.com/shikaan/keydex/pkg/kdbx"
 	"github.com/shikaan/keydex/pkg/log"
 	"github.com/shikaan/keydex/tui/components"
+	"github.com/shikaan/keydex/tui/components/status"
 )
 
 type Application struct {
@@ -25,6 +26,9 @@ type Application struct {
 	isDirty        bool
 	isReadOnly     bool
 	hasTimedOut    bool
+
+	notifyTimer *time.Timer
+	notifiedAt  time.Time
 
 	views.Application
 }
@@ -68,6 +72,21 @@ func (a *Application) NavigateTo(newView func(tcell.Screen) views.Widget) {
 
 func (a *Application) Notify(msg string) {
 	a.layout.Status.Notify(msg)
+	a.notifiedAt = time.Now()
+
+	if a.notifyTimer != nil {
+		a.notifyTimer.Reset(status.NOTIFICATION_DURATION)
+		return
+	}
+
+	a.notifyTimer = time.AfterFunc(status.NOTIFICATION_DURATION, func() {
+		a.PostFunc(func() {
+			// A newer notification may have arrived while this was queued
+			if time.Since(a.notifiedAt) >= status.NOTIFICATION_DURATION {
+				a.layout.Status.ClearNotification()
+			}
+		})
+	})
 }
 
 func (a *Application) Confirm(msg string, onAccept func(), onReject func()) {
