@@ -1,6 +1,9 @@
 package tui
 
 import (
+	"sync"
+	"time"
+
 	"github.com/gdamore/tcell/v2"
 	"github.com/gdamore/tcell/v2/views"
 	"github.com/shikaan/keydex/tui/components"
@@ -13,7 +16,18 @@ type Layout struct {
 
 	Screen tcell.Screen
 
+	idleTimer *time.Timer
+	once      sync.Once
+
 	views.Panel
+}
+
+func (l *Layout) Draw() {
+	l.once.Do(func() {
+		l.idleTimer = time.AfterFunc(App.State.IdleTimeout, App.TimeOut)
+	})
+
+	l.Panel.Draw()
 }
 
 func (l *Layout) SetContent(w views.Widget) {
@@ -24,17 +38,19 @@ func (l *Layout) SetContent(w views.Widget) {
 	l.Resize()
 }
 
-func (v *Layout) HandleEvent(ev tcell.Event) bool {
+func (l *Layout) HandleEvent(ev tcell.Event) bool {
 	if _, ok := ev.(*tcell.EventKey); ok {
-		App.ResetIdleTimer()
+		if l.idleTimer != nil {
+			l.idleTimer.Reset(App.State.IdleTimeout)
+		}
 	}
 
 	// If there is a pending confirmation, keys go to the prompt only
-	if v.Status.IsConfirming() {
+	if l.Status.IsConfirming() {
 		if _, ok := ev.(*tcell.EventKey); ok {
-			return v.Status.HandleEvent(ev)
+			return l.Status.HandleEvent(ev)
 		}
-		return v.Panel.HandleEvent(ev)
+		return l.Panel.HandleEvent(ev)
 	}
 
 	switch ev := ev.(type) {
@@ -83,7 +99,7 @@ func (v *Layout) HandleEvent(ev tcell.Event) bool {
 			return true
 		}
 		if ev.Name() == "Ctrl+C" {
-			handled := v.Panel.HandleEvent(ev)
+			handled := l.Panel.HandleEvent(ev)
 
 			if !handled {
 				App.Notify("No field selected for copy. Use ^X to close.")
@@ -130,7 +146,7 @@ func (v *Layout) HandleEvent(ev tcell.Event) bool {
 		}
 
 		if ev.Key() == tcell.KeyRune {
-			if v.Panel.HandleEvent(ev) {
+			if l.Panel.HandleEvent(ev) {
 				return true
 			}
 
@@ -142,7 +158,7 @@ func (v *Layout) HandleEvent(ev tcell.Event) bool {
 			return false
 		}
 	}
-	return v.Panel.HandleEvent(ev)
+	return l.Panel.HandleEvent(ev)
 }
 
 // Returns a Layout component responsible for the shell of the application

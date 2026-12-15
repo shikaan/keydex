@@ -24,8 +24,7 @@ type Application struct {
 	previousTitle  string
 	isDirty        bool
 	isReadOnly     bool
-
-	idleTimer *time.Timer
+	hasTimedOut    bool
 
 	views.Application
 }
@@ -137,12 +136,6 @@ func (a *Application) Quit() {
 	)
 }
 
-func (a *Application) ResetIdleTimer() {
-	if a.idleTimer != nil {
-		a.idleTimer.Reset(a.State.IdleTimeout)
-	}
-}
-
 func (a *Application) CreateEmptyEntry() error {
 	entry := a.State.Database.NewEntry()
 	a.State.Entry = entry
@@ -169,6 +162,13 @@ func (a *Application) SaveEntry() {
 	}
 
 	a.State.Entry = a.State.Database.MoveEntryToGroup(entry, a.State.Group).Copy()
+}
+
+func (a *Application) TimeOut() {
+	App.PostFunc(func() {
+		App.Application.Quit()
+		a.hasTimedOut = true
+	})
 }
 
 var App = &Application{}
@@ -207,29 +207,20 @@ func Run(state State, readOnly bool) error {
 	if err != nil {
 		return errors.MakeError("Unable to start screen.", "tui")
 	}
+	return RunWithScreen(screen, state, readOnly)
+}
+
+// Like Run, but on the given screen. Exported for test purposes
+func RunWithScreen(screen tcell.Screen, state State, readOnly bool) error {
 	Setup(screen, state, readOnly)
 
-	// Start the event loop
-	App.Start()
-
-	// Register the idle timeout timer
-	timedOut := false
-	if state.IdleTimeout > 0 {
-		App.idleTimer = time.AfterFunc(state.IdleTimeout, func() {
-			timedOut = true
-			App.Application.Quit()
-		})
-	}
-
-	// Wait for the app to be done
-	err = App.Wait()
-	if err != nil {
+	if err := App.Run(); err != nil {
 		return err
 	}
 
-	// Needed because printing in the idleTimeout callback gets eaten by
+	// Needed because printing in the idleTimeout callback gets swallowed by
 	// tcell's event loop
-	if timedOut {
+	if App.hasTimedOut {
 		fmt.Println("Closed due to timeout (" + state.IdleTimeout.String() + ")")
 	}
 	return nil

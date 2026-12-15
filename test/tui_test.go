@@ -1,6 +1,7 @@
 package test
 
 import (
+	"io"
 	"os"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 )
 
 const e2eTimeout = 3 * time.Second
+const e2eIdleTimeout = time.Hour
 const e2ePassword = "test-password"
 const ghUser = "ghuser"
 const ghPassword = "ghpass123"
@@ -93,6 +95,10 @@ func startApp(t *testing.T, state tui.State, readOnly bool) tcell.SimulationScre
 	}
 	screen.SetSize(80, 24)
 
+	if state.IdleTimeout == 0 {
+		state.IdleTimeout = e2eIdleTimeout
+	}
+
 	// Reset the global App
 	tui.App = &tui.Application{}
 	tui.Setup(screen, state, readOnly)
@@ -124,10 +130,11 @@ func startAppWithRef(t *testing.T, db *kdbx.Database, readOnly bool) tcell.Simul
 		}
 	}
 	state := tui.State{
-		Database:  db,
-		Group:     group,
-		Entry:     entry.Copy(),
-		Reference: ref,
+		Database:    db,
+		Group:       group,
+		Entry:       entry.Copy(),
+		Reference:   ref,
+		IdleTimeout: e2eIdleTimeout,
 	}
 
 	tui.Setup(screen, state, readOnly)
@@ -1491,7 +1498,7 @@ func TestViewEntryModifyThenHelpThenQuit(t *testing.T) {
 	screen.SetSize(80, 24)
 
 	tui.App = &tui.Application{}
-	tui.Setup(screen, tui.State{Database: db}, false)
+	tui.Setup(screen, tui.State{Database: db, IdleTimeout: e2eIdleTimeout}, false)
 	go tui.App.Run()
 	waitFor(t, screen, "Help", e2eTimeout)
 
@@ -1526,5 +1533,73 @@ func TestViewEntryModifyThenHelpThenQuit(t *testing.T) {
 	case <-screen.done:
 	case <-time.After(e2eTimeout):
 		t.Fatal("app did not quit after confirming")
+	}
+}
+
+func TestIdleTimeoutQuitsAndPrintsMessage(t *testing.T) {
+	filePath, password := makeTestKdbxFile(t)
+	db := openTestDatabase(t, filePath, password)
+
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("failed to create pipe: %v", err)
+	}
+	stdout := os.Stdout
+	os.Stdout = w
+	t.Cleanup(func() { os.Stdout = stdout })
+
+	screen := &quitScreen{done: make(chan struct{}), SimulationScreen: tcell.NewSimulationScreen("UTF-8")}
+	tui.App = &tui.Application{}
+	state := tui.State{Database: db, IdleTimeout: 300 * time.Millisecond}
+
+	errs := make(chan error, 1)
+	go func() { errs <- tui.RunWithScreen(screen, state, false) }()
+
+	select {
+	case err := <-errs:
+		if err != nil {
+			t.Fatalf("app returned an error: %v", err)
+		}
+	case <-time.After(e2eTimeout):
+		t.Fatal("app did not quit after idle timeout")
+	}
+
+	w.Close()
+	os.Stdout = stdout
+	out, _ := io.ReadAll(r)
+	if !strings.Contains(string(out), "Closed due to timeout (300ms)") {
+		t.Fatalf("unexpected output: %q", out)
+	}
+}
+
+func TestKeyPressResetsIdleTimeout(t *testing.T) {
+	filePath, password := makeTestKdbxFile(t)
+	db := openTestDatabase(t, filePath, password)
+
+	screen := &quitScreen{done: make(chan struct{}), SimulationScreen: tcell.NewSimulationScreen("UTF-8")}
+	if err := screen.Init(); err != nil {
+		t.Fatalf("failed to init simulation screen: %v", err)
+	}
+	tui.App = &tui.Application{}
+	tui.Setup(screen, tui.State{Database: db, IdleTimeout: 500 * time.Millisecond}, false)
+	go tui.App.Run()
+	waitFor(t, screen, "Help", e2eTimeout)
+
+	// Keep pressing keys for twice the timeout
+	for range 10 {
+		time.Sleep(100 * time.Millisecond)
+		screen.InjectKey(tcell.KeyF12, 0, 0)
+	}
+
+	select {
+	case <-screen.done:
+		t.Fatal("app quit despite key presses")
+	default:
+	}
+
+	select {
+	case <-screen.done:
+	case <-time.After(e2eTimeout):
+		t.Fatal("app did not quit after idle timeout")
 	}
 }

@@ -61,6 +61,14 @@ See "Examples" for more details.`,
 			return err
 		}
 
+		if timeout < 0 {
+			return errors.MakeError("Timeout cannot be negative.", "open")
+		}
+
+		if timeout == 0 {
+			timeout = time.Duration(1<<63 - 1) // Infinity (~292 years)
+		}
+
 		log.Infof(
 			"Using: database: %s, reference: %s, key: %s, read only: %t",
 			database,
