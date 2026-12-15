@@ -25,6 +25,10 @@ func (l *Layout) SetContent(w views.Widget) {
 }
 
 func (v *Layout) HandleEvent(ev tcell.Event) bool {
+	if _, ok := ev.(*tcell.EventKey); ok {
+		App.ResetIdleTimer()
+	}
+
 	// If there is a pending confirmation, keys go to the prompt only
 	if v.Status.IsConfirming() {
 		if _, ok := ev.(*tcell.EventKey); ok {

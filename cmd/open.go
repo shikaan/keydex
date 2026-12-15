@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"os"
+	"time"
 
 	"github.com/shikaan/keydex/pkg/credentials"
 	"github.com/shikaan/keydex/pkg/errors"
@@ -11,6 +12,8 @@ import (
 	"github.com/shikaan/keydex/tui"
 	"github.com/spf13/cobra"
 )
+
+const DEFAULT_TIMEOUT = 5 * time.Minute
 
 func orDefault(s string) string {
 	if s == "" {
@@ -53,6 +56,11 @@ See "Examples" for more details.`,
 			return err
 		}
 
+		timeout, err := cmd.Flags().GetDuration("timeout")
+		if err != nil {
+			return err
+		}
+
 		log.Infof(
 			"Using: database: %s, reference: %s, key: %s, read only: %t",
 			database,
@@ -66,12 +74,12 @@ See "Examples" for more details.`,
 
 		passphrase := credentials.GetPassphrase(database, os.Getenv(ENV_PASSPHRASE))
 
-		return open(database, key, passphrase, reference, readOnly)
+		return open(database, key, passphrase, reference, readOnly, timeout)
 	},
 	DisableAutoGenTag: true,
 }
 
-func open(databasePath, keyPath, passphrase, reference string, readOnly bool) error {
+func open(databasePath, keyPath, passphrase, reference string, readOnly bool, timeout time.Duration) error {
 	database, err := kdbx.OpenFromPath(databasePath, passphrase, keyPath)
 	if err != nil {
 		return err
@@ -79,20 +87,22 @@ func open(databasePath, keyPath, passphrase, reference string, readOnly bool) er
 
 	if reference == "" {
 		return tui.Run(tui.State{
-			Entry:     nil,
-			Group:     nil,
-			Database:  database,
-			Reference: reference,
+			Entry:       nil,
+			Group:       nil,
+			Database:    database,
+			Reference:   reference,
+			IdleTimeout: timeout,
 		}, readOnly)
 	}
 
 	if entry := database.GetFirstEntryByPath(reference); entry != nil {
 		if group := database.GetGroupForEntry(entry); group != nil {
 			return tui.Run(tui.State{
-				Entry:     entry.Copy(),
-				Group:     group,
-				Database:  database,
-				Reference: reference,
+				Entry:       entry.Copy(),
+				Group:       group,
+				Database:    database,
+				Reference:   reference,
+				IdleTimeout: timeout,
 			}, readOnly)
 		}
 	}

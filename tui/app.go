@@ -1,6 +1,9 @@
 package tui
 
 import (
+	"fmt"
+	"time"
+
 	"github.com/gdamore/tcell/v2"
 	"github.com/gdamore/tcell/v2/views"
 	"github.com/shikaan/keydex/pkg/errors"
@@ -21,6 +24,8 @@ type Application struct {
 	previousTitle  string
 	isDirty        bool
 	isReadOnly     bool
+
+	idleTimer *time.Timer
 
 	views.Application
 }
@@ -132,6 +137,12 @@ func (a *Application) Quit() {
 	)
 }
 
+func (a *Application) ResetIdleTimer() {
+	if a.idleTimer != nil {
+		a.idleTimer.Reset(a.State.IdleTimeout)
+	}
+}
+
 func (a *Application) CreateEmptyEntry() error {
 	entry := a.State.Database.NewEntry()
 	a.State.Entry = entry
@@ -163,11 +174,12 @@ func (a *Application) SaveEntry() {
 var App = &Application{}
 
 type State struct {
-	EntryField *kdbx.EntryField
-	Entry      *kdbx.Entry
-	Group      *kdbx.Group
-	Database   *kdbx.Database
-	Reference  string
+	EntryField  *kdbx.EntryField
+	Entry       *kdbx.Entry
+	Group       *kdbx.Group
+	Database    *kdbx.Database
+	Reference   string
+	IdleTimeout time.Duration
 }
 
 func (a *Application) SetScreen(screen tcell.Screen) {
@@ -196,5 +208,29 @@ func Run(state State, readOnly bool) error {
 		return errors.MakeError("Unable to start screen.", "tui")
 	}
 	Setup(screen, state, readOnly)
-	return App.Run()
+
+	// Start the event loop
+	App.Start()
+
+	// Register the idle timeout timer
+	timedOut := false
+	if state.IdleTimeout > 0 {
+		App.idleTimer = time.AfterFunc(state.IdleTimeout, func() {
+			timedOut = true
+			App.Application.Quit()
+		})
+	}
+
+	// Wait for the app to be done
+	err = App.Wait()
+	if err != nil {
+		return err
+	}
+
+	// Needed because printing in the idleTimeout callback gets eaten by
+	// tcell's event loop
+	if timedOut {
+		fmt.Println("Closed due to timeout (" + state.IdleTimeout.String() + ")")
+	}
+	return nil
 }
